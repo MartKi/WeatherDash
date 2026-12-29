@@ -31,7 +31,18 @@ Alt hentes i browseren fra [Open-Meteo](https://open-meteo.com/) — gratis, ing
 * `ensemble-api.open-meteo.com` — ECMWF's ensemble (`ecmwf_ifs025`): samme model kørt ~51 gange med små forstyrrelser i starttilstanden. Medlemmerne læses ud af svaret ved at scanne nøglerne (`temperature_2m_member01` osv.) frem for at antage et antal, og bruges til p10/p90-båndet.
 * `air-quality-api.open-meteo.com` — luftkvalitet og pollental fra Copernicus' CAMS-model: europæisk luftkvalitetsindeks, PM2,5, PM10, ozon, kvælstofdioxid samt pollen fra el, birk, græs, bynke og ambrosia. Pollen og de europæiske indeks dækker kun Europa; uden for Europa udelades de felter, der mangler.
 
-Valgt sted og tema gemmes i `localStorage`. Data genindlæses hvert 15. minut, når fanen er synlig.
+De fire kald sendes af sted samtidig. Ingen af URL'erne afhænger af et andet svar — kun formningen af
+tallene gør — så der er ingen grund til at hente dem i runder efter hinanden, og tre af dem rammer hvert
+sit værtsnavn, hvor opslag og TLS-håndtryk er det dyre på mobil. `<head>` har derfor `preconnect` til de
+tre, så forbindelsen kan stå klar, inden `app.js` overhovedet er kørt. Et svar, der når frem, før nogen
+har brug for det, får sin fejl fanget med det samme (`settle`) og pakket ud igen dér, hvor der er en
+try/catch om det (`unwrap`).
+
+Valgt sted og tema gemmes i `localStorage`. Data genindlæses hvert 15. minut, når fanen er synlig — og
+med det samme, når en fane, der har ligget skjult i mere end fem minutter, kommer frem igen; ellers ville
+tallene være op til et kvarter gamle, netop når man kigger på dem. En genindlæsning holder fast i den
+valgte dag og den åbne time, fundet på dato og tidsstempel frem for på plads i listen, så en automatisk
+opdatering ikke kaster én tilbage til "i dag" midt i en aflæsning.
 Kan API'et ikke nås, viser dashboardet **demo-data** med en tydelig banner, så layoutet stadig kan ses.
 
 ## Sådan beregnes tallene
@@ -86,7 +97,13 @@ sænk `southFactor`. "Sol på terrassen" tælles som timer mellem kl. 08 og 19 m
 120 W/m². Varslinger udløses ved frost (min. ≤ 2 °C), varme (maks. ≥ 28 °C eller UV ≥ 7),
 vindstød ≥ 14 m/s og kraftig nedbør ≥ 15 mm.
 
-**Luft og pollen** — luftkvalitetsindekset følger EEA-skalaen (god ≤ 20, rimelig ≤ 40, moderat ≤ 60, ringe ≤ 80, meget ringe ≤ 100, derover ekstremt ringe). Hvert enkelt stof vurderes på samme skala via EEA's del-indeks, så et tal som "88 µg/m³ ozon" kan læses uden at kende grænseværdierne. Rækkefølgen er: Open-Meteos egne del-indeks hentes i et separat kald og bruges, når de er tilgængelige; kan de ikke hentes, placeres stoffet efter denne tabel i `AQ_SUB`:
+Terrassens dagsscore (`plantScore`) regnes ét sted og læses af både Dagens vurdering og ugerækken. To
+formler for samme dag gav tidligere en rød prik i ugen ved siden af et grønt "Planterne har det fint" i
+kortet. Trinene følger de varsler, kortet selv skriver, så en rød note aldrig kan stå sammen med en grøn
+score: rutinevanding koster intet synligt, "vand morgen og aften" og nærfrost giver gul, og frost,
+stormstød eller hedebølge med tørke giver rød.
+
+**Luft og pollen** — luftkvalitetsindekset følger EEA-skalaen (god ≤ 20, rimelig ≤ 40, moderat ≤ 60, ringe ≤ 80, meget ringe ≤ 100, derover ekstremt ringe). Hvert enkelt stof vurderes på samme skala via EEA's del-indeks, så et tal som "88 µg/m³ ozon" kan læses uden at kende grænseværdierne. Rækkefølgen er: Open-Meteos egne del-indeks bruges, når de følger med svaret, for de følger EEA, hvis grænserne revideres; ellers placeres stoffet efter denne tabel i `AQ_SUB`:
 
 | Stof | God | Rimelig | Moderat | Ringe | Meget ringe |
 | --- | --- | --- | --- | --- | --- |
@@ -95,11 +112,15 @@ vindstød ≥ 14 m/s og kraftig nedbør ≥ 15 mm.
 | Ozon (time) | < 50 | < 100 | < 130 | < 240 | < 380 |
 | NO₂ (time) | < 40 | < 90 | < 120 | < 230 | < 340 |
 
-Det separate kald er bevidst adskilt fra hovedkaldet: et ukendt variabelnavn ville ellers give 400 på hele luftafsnittet i stedet for blot at falde tilbage på tabellen. Pollen måles i korn pr. m³ og inddeles i fire trin pr. art, fordi arterne har vidt forskellige niveauer: træpollen (el, birk) ved 1/10/50/500, græs ved 1/5/20/200 og urter (bynke, ambrosia) ved 1/5/20/100. Trinene er de gængse europæiske grænser og er omtrentlige — de er ikke en klinisk skala, og din egen tærskel kender du bedst. Arter uden for sæson nævnes samlet i stedet for at fylde med nuller. Er luften eller pollental forhøjet, nævnes det også direkte på udendørs-kortet.
+Del-indeksene ligger på samme endpoint og i samme `hourly`-parameter som stofferne og hentes derfor i samme kald — ét opslag frem for to i rækkefølge. Prisen ved at lægge dem sammen er, at et variabelnavn, API'et ikke kender, ville give 400 på hele luftafsnittet i stedet for blot at falde tilbage på tabellen; derfor gøres der ét forsøg mere uden dem, når og kun når svaret var 400. Normaltilfældet koster én rundtur, og uden for Europa, hvor kolonnerne findes men står tomme, overtager tabellen af sig selv. Pollen måles i korn pr. m³ og inddeles i fire trin pr. art, fordi arterne har vidt forskellige niveauer: træpollen (el, birk) ved 1/10/50/500, græs ved 1/5/20/200 og urter (bynke, ambrosia) ved 1/5/20/100. Trinene er de gængse europæiske grænser og er omtrentlige — de er ikke en klinisk skala, og din egen tærskel kender du bedst. Arter uden for sæson nævnes samlet i stedet for at fylde med nuller. Er luften eller pollental forhøjet, nævnes det også direkte på udendørs-kortet.
 
 **Foldede sektioner** — alle syv afsnit er `<details>` og viser deres konklusion som en chip i overskriften, når de er foldet sammen: intet er skjult, kun sammenfattet. Time for time sammenfatter hele vinduet, ikke kun de viste timer, så chippen ikke skifter, når listen foldes ud, og bruger samme grænse for "våd time" som rækkerne selv (≥ 0,05 mm eller ≥ 40 %). Ét sammenhængende stræk nævnes med klokkeslæt, flere spredte timer kun med antal — "kl. 7–22" ville love regn i hele mellemrummet.
 
-**Brede og smalle skærme** — layoutet har tre trin, fordi to af rækkerne har en naturlig mindstebredde. Timerækken kræver 780 px med alle otte kolonner; mellem 621 og 860 px viger UV og vindstød, og teksten får ellipse. Ugerækken kræver 402 px på én linje (navn, ikon, bane på mindst 146 px og tre chips på 88 px); under 560 px flytter temperaturbanen derfor ned på sin egen linje, hvor den samtidig bliver længere og lettere at aflæse. Begge trin er målt fra 320 til 1280 px, så siden aldrig kan scrolles vandret.
+**Brede og smalle skærme** — layoutet har tre trin, fordi to af rækkerne har en naturlig mindstebredde. Timerækken kræver 780 px med alle otte kolonner; mellem 621 og 860 px viger UV og vindstød, og teksten får ellipse. Ugerækken kræver 402 px på én linje (navn, ikon, bane på mindst 146 px og tre chips på 88 px); under 560 px flytter temperaturbanen derfor ned på sin egen linje, hvor den samtidig bliver længere og lettere at aflæse. Datatabellen under Prognosesikkerhed har sin egen vandrette scroll, men grid-felter har `min-width: auto`
+og kan ikke krympe under indholdets mindstebredde — uden `min-width: 0` på kæden skubbede tabellens
+`min-width: 460px` hele kortet, og dermed siden, bredere end skærmen i stedet for at scrolle indeni.
+Alle trin er målt fra 320 til 1440 px med hvert afsnit foldet ud og tabellen åbnet, så siden aldrig kan
+scrolles vandret.
 
 Tallene er vejledende — en prognose er en prognose, og din terrasse kender du bedre end modellen.
 

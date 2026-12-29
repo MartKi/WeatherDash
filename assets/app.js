@@ -49,7 +49,13 @@ const TERRACE = {
   potArea: 0.049       // m² for en 25 cm potte (til liter-/ml-beregning)
 };
 
-const state = { place: null, data: null, day: 0, demo: false, viewHours: [], hourSel: -1, hoursShown: 12, models: null, air: null };
+const state = {
+  place: null, data: null, demo: false, models: null, air: null,
+  /* day/dayKey og hourSel/hourSelT findes i par: indekset bruges til at tegne,
+     nøglen og tidsstemplet til at finde det samme igen efter en opdatering. */
+  day: 0, dayKey: null, viewHours: [], hourSel: -1, hourSelT: null,
+  hoursShown: 12, nowcast: null, mgeom: null
+};
 
 /* localStorage kan kaste i privat tilstand — huskefunktionen må aldrig vælte siden. */
 const store = {
@@ -58,6 +64,11 @@ const store = {
 };
 
 /* ---------- små hjælpere ---------- */
+/* Et kald sendes af sted før vi ved, om vi får brug for svaret. settle() fanger
+   fejlen med det samme, så et ubrugt svar ikke giver en ubehandlet rejection;
+   unwrap() pakker det ud igen dér, hvor der faktisk er en try/catch om det. */
+const settle = (p) => p.then((value) => ({ value }), (error) => ({ error }));
+const unwrap = async (p) => { const r = await p; if (r.error) throw r.error; return r.value; };
 const $ = (sel) => document.querySelector(sel);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -171,44 +182,56 @@ function weatherUrl(p) {
   return `${API}?${q}`;
 }
 
-/* Luftkvalitet og pollen ligger på et andet værtsnavn end vejrprognosen. */
-function airUrl(p) {
+/* Luftkvalitet og pollen ligger på et andet værtsnavn end vejrprognosen.
+   Open-Meteos egne del-indeks pr. stof ligger på samme endpoint og i samme
+   hourly-parameter, så de kan hentes med her frem for i et kald for sig. */
+function airUrl(p, withIdx) {
   const q = new URLSearchParams({
     latitude: p.lat, longitude: p.lon, timezone: "auto", forecast_days: 3,
-    hourly: ["pm10", "pm2_5", "ozone", "nitrogen_dioxide", "european_aqi"].concat(POLLEN.map((x) => x.id)).join(",")
+    hourly: ["pm10", "pm2_5", "ozone", "nitrogen_dioxide", "european_aqi"]
+      .concat(withIdx ? AQ_SUB.map((x) => x.api) : [])
+      .concat(POLLEN.map((x) => x.id)).join(",")
   });
   return `${AIR}?${q}`;
 }
 
 /* EEA's grænser pr. stof i µg/m³ (PM vurderes på 24-timers snit, gasser på timen).
-   Bruges til at placere hvert stof på samme skala som hovedindekset. Open-Meteos
-   egne del-indeks foretrækkes, når de kan hentes — se loadAirIdx. */
+   Bruges kun som reserve: Open-Meteos egne del-indeks foretrækkes, når de følger
+   med svaret, for de følger EEA, hvis grænserne revideres. Uden for Europa
+   mangler de, og så er tabellen her det eneste, der er. */
 const AQ_SUB = [
-  { key: "pm25", api: "european_aqi_pm2_5", steps: [10, 20, 25, 50, 75] },
-  { key: "pm10", api: "european_aqi_pm10", steps: [20, 40, 50, 100, 150] },
-  { key: "o3", api: "european_aqi_ozone", steps: [50, 100, 130, 240, 380] },
-  { key: "no2", api: "european_aqi_nitrogen_dioxide", steps: [40, 90, 120, 230, 340] }
+  { key: "pm25", raw: "pm2_5", api: "european_aqi_pm2_5", steps: [10, 20, 25, 50, 75] },
+  { key: "pm10", raw: "pm10", api: "european_aqi_pm10", steps: [20, 40, 50, 100, 150] },
+  { key: "o3", raw: "ozone", api: "european_aqi_ozone", steps: [50, 100, 130, 240, 380] },
+  { key: "no2", raw: "nitrogen_dioxide", api: "european_aqi_nitrogen_dioxide", steps: [40, 90, 120, 230, 340] }
 ];
 /* Et repræsentativt indekstal midt i båndet, så aqiBand() giver samme navn og farve. */
 const subIndex = (v, steps) => (v === null ? null : steps.filter((t) => v >= t).length * 20 + 10);
 
-async function loadAirIdx(place) {
-  const q = new URLSearchParams({
-    latitude: place.lat, longitude: place.lon, timezone: "auto", forecast_days: 1,
-    hourly: AQ_SUB.map((x) => x.api).join(",")
-  });
-  const res = await fetch(`${AIR}?${q}`);
+async function fetchAir(url) {
+  const res = await fetch(url);
   const js = await res.json().catch(() => null);
-  if (!res.ok || !js || js.error || !js.hourly) throw new Error("del-indeks utilgængeligt");
+  if (!res.ok || !js || js.error) {
+    const err = new Error((js && js.reason) || `Luft-API'et svarede ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  if (!js.hourly || !js.hourly.time) throw new Error("Ufuldstændigt svar");
   return js;
 }
 
+/* Del-indeksene hentes med i samme kald som stofferne — ét opslag i stedet for
+   to i rækkefølge. Prisen er, at et variabelnavn API'et ikke kender, ville give
+   400 på hele luftafsnittet i stedet for blot at falde tilbage på tabellen.
+   Derfor det ene ekstra forsøg uden dem: normaltilfældet koster én rundtur, og
+   modstandsdygtigheden fra det tidligere separate kald er i behold. */
 async function loadAir(place) {
-  const res = await fetch(airUrl(place));
-  const js = await res.json().catch(() => null);
-  if (!res.ok || !js || js.error) throw new Error((js && js.reason) || `Luft-API'et svarede ${res.status}`);
-  if (!js.hourly || !js.hourly.time) throw new Error("Ufuldstændigt svar");
-  return js;
+  try {
+    return await fetchAir(airUrl(place, true));
+  } catch (e) {
+    if (e.status !== 400) throw e;
+    return fetchAir(airUrl(place, false));
+  }
 }
 
 function shapeAir(raw, fromISO) {
@@ -237,12 +260,10 @@ function shapeAir(raw, fromISO) {
     aqiPeak: peak("european_aqi"),
     pm25: val("pm2_5", i), pm10: val("pm10", i),
     o3: val("ozone", i), no2: val("nitrogen_dioxide", i),
-    idx: {
-      pm25: subIndex(val("pm2_5", i), AQ_SUB[0].steps),
-      pm10: subIndex(val("pm10", i), AQ_SUB[1].steps),
-      o3: subIndex(val("ozone", i), AQ_SUB[2].steps),
-      no2: subIndex(val("nitrogen_dioxide", i), AQ_SUB[3].steps)
-    },
+    idx: Object.fromEntries(AQ_SUB.map((x) => {
+      const official = val(x.api, i);
+      return [x.key, official !== null ? official : subIndex(val(x.raw, i), x.steps)];
+    })),
     pollen
   };
 }
@@ -533,6 +554,20 @@ function water(day) {
   const tone = deficit < 1 ? "g" : deficit < 4 ? "o" : "b";
   return { et0, need, rain, deficit, label, tone, ml: Math.round((deficit * TERRACE.potArea * 1000) / 10) * 10 };
 }
+/* Dagens tilstand for terrassen, 0-10. Både Dagens vurdering og ugerækken skal
+   læse den samme: to formler for samme dag gav en rød prik i ugen ved siden af
+   et grønt "Planterne har det fint" i kortet. Trinene følger de varsler, kortet
+   selv skriver, så en rød note aldrig står sammen med en grøn score. */
+function plantScore(day) {
+  const w = water(day);
+  return clamp(10
+    - (w.deficit >= 4 ? 3.5 : w.deficit >= 2.5 ? 1.5 : w.deficit >= 1 ? 0.5 : 0)
+    - (day.tmin <= 0 ? 6 : day.tmin <= 3 ? 3.5 : 0)
+    - (day.tmax >= 30 ? 3 : day.tmax >= 27 ? 1.5 : 0)
+    - (day.gust >= 17 ? 6 : day.gust >= 13 ? 3.5 : 0)
+    - (day.precip >= 20 ? 1.5 : 0), 0, 10);
+}
+
 /* Timer med reel sol på en sydvendt terrasse (kraftig indstråling midt på dagen). */
 function terraceSun(day) {
   return day.hours.filter((h) => {
@@ -650,13 +685,9 @@ function renderPlan(d) {
   if (today.tmax >= 28 || today.uv >= 7) pNotes.push(["warn", `${Math.round(today.tmax)}° og UV ${fmt(today.uv)} — skyggenet eller flyt sarte planter kl. 12–16`]);
   if (today.tmin <= 3) pNotes.push(["neg", `Ned til ${Math.round(today.tmin)}° i nat — dæk til eller flyt ind`]);
   if (today.gust >= 13) pNotes.push(["neg", `Vindstød ${fmt(today.gust)} m/s — flyt høje potter i læ`]);
-  const pScore = clamp(10 - (w.deficit >= 4 ? 2.5 : w.deficit >= 2.5 ? 1.2 : 0)
-    - (today.tmax >= 30 ? 3 : today.tmax >= 27 ? 1.5 : 0)
-    - (today.tmin <= 0 ? 4 : today.tmin <= 3 ? 2 : 0)
-    - (today.gust >= 17 ? 3 : today.gust >= 13 ? 1.5 : 0)
-    - (today.precip >= 20 ? 1.5 : 0), 0, 10);
+  const pScore = plantScore(today);
   const pVerdict = pScore >= 8 ? "Planterne har det fint" : pScore >= 6 ? "Lidt pasning i dag" : pScore >= 4 ? "Kræver opmærksomhed" : "Grib ind i dag";
-  const evening = today.sunset ? hhmm(today.sunset) : "20:00";
+  const evening = hhmm(today.sunset);
   const pPill = `Sol på terrassen <b>${sunH} timer</b> · vand tidligt (før kl. 9) eller efter <b>kl. ${evening}</b>`;
 
   const mini = (svg) => svg.replace("<svg", '<svg class="chip-ico"');
@@ -851,7 +882,11 @@ function renderNowcast() {
 
 function renderHours(hours, nowT) {
   state.viewHours = hours;
+  /* Den åbne time huskes på sit tidsstempel: efter en opdatering er nowIndex
+     rykket, så plads nr. 2 i listen er en anden time end før. */
+  const again = state.hourSelT;
   state.hourSel = -1;
+  state.hourSelT = null;
   $("#hour-detail").hidden = true;
 
   const show = Math.min(state.hoursShown || 12, hours.length);
@@ -888,6 +923,11 @@ function renderHours(hours, nowT) {
   more.hidden = hours.length <= 12;
   more.textContent = show >= hours.length ? "Vis færre timer" : `Vis alle ${hours.length} timer`;
 
+  if (again) {
+    const at = hours.slice(0, show).findIndex((h) => h.t === again);
+    if (at >= 0) toggleHour(at);
+  }
+
   hoursChip(hours);
 }
 
@@ -918,6 +958,7 @@ function toggleHour(i) {
   const panel = $("#hour-detail");
   const close = !panel.hidden && state.hourSel === i;
   state.hourSel = close ? -1 : i;
+  state.hourSelT = close || !state.viewHours[i] ? null : state.viewHours[i].t;
   $("#hourlist").querySelectorAll(".hrow").forEach((b) => {
     const on = !close && +b.dataset.i === i;
     b.classList.toggle("sel", on);
@@ -948,12 +989,12 @@ function renderWeek(d) {
   const hi = Math.max(...d.days.map((x) => x.tmax));
   const span = Math.max(hi - lo, 1);
   $("#week").innerHTML = d.days.map((day, i) => {
-    const dayHours = day.hours.length ? day.hours : [];
+    const dayHours = day.hours;
     const active = dayHours.filter((h) => { const hr = +h.hh.slice(0, 2); return hr >= 7 && hr <= 21; });
     const dScore = dayHours.length ? dayHours.map((h) => driveScore(h, day)).reduce((a, b) => a + b, 0) / dayHours.length : 5;
     const oScore = active.length ? active.map(outdoorScore).reduce((a, b) => a + b, 0) / active.length : 5;
     const w = water(day);
-    const pScore = w.deficit >= 4 || day.tmin <= 2 || day.gust >= 15 ? 3 : w.deficit >= 2 || day.tmax >= 28 ? 5.5 : 8;
+    const pScore = plantScore(day);
     return `<button class="day" type="button" data-day="${i}" aria-selected="${i === state.day}">
       <span class="dcol-name"><span class="dname">${i === 0 ? "I dag" : dayName(day.key)}</span><span class="ddate">${dayDate(day.key)}</span></span>
       ${weatherIcon(day.code, 1)}
@@ -1107,7 +1148,7 @@ function renderAir() {
 const bandLo = (m, h) => (m.ens && h.p10 !== undefined ? h.p10 : h.min);
 const bandHi = (m, h) => (m.ens && h.p90 !== undefined ? h.p90 : h.max);
 const bandSpan = (m, h) => bandHi(m, h) - bandLo(m, h);
-const rainFrac = (m, h) => (h.probOM !== undefined ? h.probOM : h.rain / h.rainAll);
+const rainFrac = (h) => (h.probOM !== undefined ? h.probOM : h.rain / h.rainAll);
 const hasProb = (m) => Boolean(m.hasProb);
 
 /* Længste sammenhængende række timer hvor prædikatet holder. */
@@ -1148,8 +1189,8 @@ function modelsVerdict(m) {
   /* Regnen: samme sandsynlighed som Time for time viser. */
   let rainPart;
   if (hasProb(m)) {
-    const peak = first24.reduce((a, b) => (rainFrac(m, b) > rainFrac(m, a) ? b : a), first24[0]);
-    const pk = Math.round(rainFrac(m, peak) * 100);
+    const peak = first24.reduce((a, b) => (rainFrac(b) > rainFrac(a) ? b : a), first24[0]);
+    const pk = Math.round(rainFrac(peak) * 100);
     rainPart = pk < 10
       ? "Risikoen for nedbør er under 10 % hele det næste døgn."
       : pk >= 80
@@ -1182,7 +1223,7 @@ function renderModels() {
   const avgSpread = first24.reduce((x, h) => x + bandSpan(m, h), 0) / first24.length;
   const wide = m.ens ? 4 : 2.5, mid = m.ens ? 2 : 1.2;
   if (hasProb(m)) {
-    const pk = Math.round(Math.max(...first24.map((h) => rainFrac(m, h))) * 100);
+    const pk = Math.round(Math.max(...first24.map((h) => rainFrac(h))) * 100);
     setChip("#chip-models",
       `${pk >= 10 ? `Regn op til ${pk} %` : "Tørt"} · ±${fmt(avgSpread)}°`,
       avgSpread < mid && pk < 40 ? "g" : avgSpread < wide && pk < 70 ? "o" : "b");
@@ -1252,13 +1293,13 @@ function renderModels() {
   /* Regn-enighed inde i samme figur, med egen rækkelabel */
   const cellW = (W - padL - padR) / n;
   const rain = m.hours.map((h, i) => {
-    const f = rainFrac(m, h);
+    const f = rainFrac(h);
     const fill = f === 0 ? "var(--line-soft)" : `color-mix(in srgb, var(--rain) ${Math.round(20 + f * 80)}%, transparent)`;
     return `<rect x="${(padL + i * cellW).toFixed(1)}" y="${rainY}" width="${Math.max(cellW - 1.5, 1).toFixed(1)}" height="${rainH}" rx="2.5" style="fill:${fill}" stroke="none"/>`;
   }).join("");
   const rainLabel = `<text class="maxis" x="${padL - 8}" y="${rainY + rainH - 3}" text-anchor="end">Regn</text>`;
   const rainTitles = m.hours.map((h, i) =>
-    `<rect x="${(padL + i * cellW).toFixed(1)}" y="${rainY}" width="${Math.max(cellW - 1.5, 1).toFixed(1)}" height="${rainH}" fill="transparent" stroke="none"><title>kl. ${h.hh}: ${hasProb(m) ? `${Math.round(rainFrac(m, h) * 100)} % risiko for nedbør` : `${h.rain} af ${h.rainAll} modeller ser regn`}</title></rect>`).join("");
+    `<rect x="${(padL + i * cellW).toFixed(1)}" y="${rainY}" width="${Math.max(cellW - 1.5, 1).toFixed(1)}" height="${rainH}" fill="transparent" stroke="none"><title>kl. ${h.hh}: ${hasProb(m) ? `${Math.round(rainFrac(h) * 100)} % risiko for nedbør` : `${h.rain} af ${h.rainAll} modeller ser regn`}</title></rect>`).join("");
 
   /* Dage: adskillere gennem begge felter og navnet centreret i sit døgn */
   const bounds = [0];
@@ -1279,7 +1320,7 @@ function renderModels() {
       ${ticks}${seps}${band}${lines}${spreadMark}${labels}${rain}${rainTitles}${rainLabel}${dayLabs}
       <line class="mcross" id="mcross" x1="0" x2="0" y1="${padT}" y2="${rainY + rainH}" style="display:none"/>
     </svg>`;
-  bindCrosshair(x, padL, W, padR);
+  bindCrosshair({ x, padL, W, padR });
   $("#mchart-cap").textContent = (m.ens
     ? `Linjerne er fire nationale modellers bud, og markeringen viser timen, hvor de er mest uenige. Det tonede felt er ECMWF's ensemble: 80 % af de ${m.ens.members} kørsler ligger derinde, og feltet breder sig, jo længere frem prognosen rækker. Rækken Regn er ${hasProb(m) ? "den samme nedbørssandsynlighed, som Time for time viser" : "antallet af modeller med nedbør i timen"}.`
     : `Øverst temperaturen pr. model — det tonede felt er spændet mellem koldeste og varmeste, og markeringen viser timen med størst uenighed. Rækken Regn er ${hasProb(m) ? "den samme nedbørssandsynlighed, som Time for time viser" : "antallet af modeller med nedbør i timen"}.`)
@@ -1308,26 +1349,41 @@ function renderModels() {
 }
 
 /* Sigtelinje: virker med både mus og finger, og læser alle modeller på én gang. */
-function bindCrosshair(x, padL, W, padR) {
-  const wrap = $("#mchart-wrap"), tip = $("#mtip"), cross = $("#mcross");
-  const m = state.models;
-  const n = m.hours.length;
+/* Lytterne sættes én gang for alle. #mchart-wrap udskiftes ikke af innerHTML —
+   kun #mchart indeni gør — så en binding pr. optegning lagde blot endnu et sæt
+   oven i de gamle, og med auto-opdateringen voksede de uden grænse. Geometrien
+   gives derfor videre gennem state i stedet for at blive fanget i en closure. */
+let crosshairBound = false;
+function bindCrosshair(geom) {
+  state.mgeom = geom;
+  if (crosshairBound) return;
+  crosshairBound = true;
+  const wrap = $("#mchart-wrap"), tip = $("#mtip");
   const move = (ev) => {
+    const g = state.mgeom, m = state.models;
+    /* Sigtelinjen hører til den aktuelle optegning og slås op hver gang. */
+    const cross = $("#mcross");
+    if (!g || !m || !cross) return;
+    const n = m.hours.length;
     const r = wrap.getBoundingClientRect();
-    const px = ((ev.clientX - r.left) / r.width) * W;
-    const i = clamp(Math.round(((px - padL) / (W - padL - padR)) * (n - 1)), 0, n - 1);
+    const px = ((ev.clientX - r.left) / r.width) * g.W;
+    const i = clamp(Math.round(((px - g.padL) / (g.W - g.padL - g.padR)) * (n - 1)), 0, n - 1);
     const h = m.hours[i];
     cross.style.display = "";
-    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i));
+    cross.setAttribute("x1", g.x(i)); cross.setAttribute("x2", g.x(i));
     tip.innerHTML = `<b>${dayName(h.key)} kl. ${h.hh}</b>` +
       m.series.map((s) => `<span><i style="background:var(--s${s.slot})"></i>${esc(s.short)}<em>${fmt(num(s.temp[i]))}°</em></span>`).join("") +
-      `<span class="tip-rain">${hasProb(m) ? `${Math.round(rainFrac(m, h) * 100)} % risiko` : `${h.rain} af ${h.rainAll} ser regn`}${
+      `<span class="tip-rain">${hasProb(m) ? `${Math.round(rainFrac(h) * 100)} % risiko` : `${h.rain} af ${h.rainAll} ser regn`}${
         m.ens && h.p10 !== undefined ? ` · ${Math.round(h.p10)}–${Math.round(h.p90)}°` : ""}</span>`;
     tip.hidden = false;
-    const left = clamp((x(i) / W) * r.width - 70, 4, Math.max(4, r.width - 148));
+    const left = clamp((g.x(i) / g.W) * r.width - 70, 4, Math.max(4, r.width - 148));
     tip.style.left = `${left}px`;
   };
-  const leave = () => { tip.hidden = true; cross.style.display = "none"; };
+  const leave = () => {
+    tip.hidden = true;
+    const cross = $("#mcross");
+    if (cross) cross.style.display = "none";
+  };
   wrap.addEventListener("pointermove", move);
   wrap.addEventListener("pointerdown", move);
   wrap.addEventListener("pointerleave", leave);
@@ -1385,6 +1441,7 @@ function selectDay(i) {
   state.day = i;
   const d = state.data;
   const day = d.days[i];
+  state.dayKey = day ? day.key : null;
   const hours = i === 0 ? d.hours.slice(d.nowIndex, d.nowIndex + 24) : day.hours;
   renderChart(hours, i === 0 ? null : day);
   renderHours(hours, i === 0 ? d.hours[d.nowIndex].t : null);
@@ -1401,7 +1458,11 @@ function renderAll() {
   renderAir();
   renderModels();
   renderDrive(d);
-  selectDay(0);
+  /* Den valgte dag findes igen på sin dato, ikke sin plads i ugen: ved midnat
+     rykker rækkerne én plads, og indeks 3 er en anden dag end før. Uden det her
+     smed auto-opdateringen hvert 15. minut brugeren tilbage til "i dag". */
+  const again = state.dayKey ? d.days.findIndex((x) => x.key === state.dayKey) : -1;
+  selectDay(again >= 0 ? again : 0);
   const p = state.place;
   $("#place-line").textContent = [p.name, p.region, p.country].filter(Boolean).join(", ");
   $("#foot-meta").textContent = `${p.name} · ${p.lat.toFixed(3).replace(".", ",")}°, ${p.lon.toFixed(3).replace(".", ",")}° · tidszone ${d.tz}${state.demo ? " · demo-data" : ""}`;
@@ -1426,16 +1487,27 @@ function banner(msg, isError) {
   el.textContent = msg;
 }
 
-let loadSeq = 0;
+let loadSeq = 0, lastLoad = 0;
 async function load(place) {
   const seq = ++loadSeq;
+  lastLoad = Date.now();
   state.place = place;
   store.set("wd.place", JSON.stringify(place));
   $("#refresh-btn").classList.add("spin");
   $("#place-line").textContent = `Henter vejr for ${place.name}…`;
+
+  /* Alle fire kald sendes af sted på én gang. Ingen af URL'erne afhænger af et
+     andet svar — kun formningen gør — så der er ingen grund til at hente dem i
+     tre runder efter hinanden. Tre af dem rammer hver sit værtsnavn, og det er
+     netop opslag og håndtryk, der koster på mobil. */
+  const pMain = loadWeather(place);
+  const pModels = settle(loadModels(place));
+  const pAir = settle(loadAir(place));
+  const pEns = settle(loadEnsemble(place));
+
   let data, demo, err, rawMain = null;
   try {
-    rawMain = await loadWeather(place);
+    rawMain = await pMain;
     data = shape(rawMain);
     demo = false;
   } catch (e) {
@@ -1455,18 +1527,16 @@ async function load(place) {
   banner(demo ? `Kunne ikke hente live data (${err.message}) — viser demo-data, så du kan se dashboardet.` : null, demo);
   renderAll();
   $("#refresh-btn").classList.remove("spin");
-  loadModelsInto(place, seq, data.hours[data.nowIndex].t, demo);
-  loadAirInto(place, seq, data.hours[data.nowIndex].t, demo);
+  loadModelsInto(place, seq, data.hours[data.nowIndex].t, demo, pModels, pEns);
+  loadAirInto(seq, data.hours[data.nowIndex].t, demo, pAir);
 }
 
 /* Luftdata hentes for sig — fejler det, står kun dette afsnit tomt. */
-async function loadAirInto(place, seq, fromISO, demo) {
+async function loadAirInto(seq, fromISO, demo, pending) {
   try {
-    const raw = demo ? demoAir(fromISO) : await loadAir(place);
+    const raw = demo ? demoAir(fromISO) : await unwrap(pending);
     if (seq !== loadSeq) return;
     state.air = shapeAir(raw, fromISO);
-    if (!demo) await upgradeAirIdx(place, seq, state.air);
-    if (seq !== loadSeq) return;
     renderAir();
     if (state.data) renderPlan(state.data);   // luften kan ændre udendørs-rådet
   } catch (e) {
@@ -1481,9 +1551,9 @@ async function loadAirInto(place, seq, fromISO, demo) {
 
 /* Modelafsnittet hentes efter hovedvisningen — siden må ikke vente på det. */
 /* Ensemblet lægges oven på firemodel-visningen. Fejler det, står den uændret. */
-async function upgradeEnsemble(place, seq, m, demo) {
+async function upgradeEnsemble(seq, m, demo, pending) {
   try {
-    const raw = demo ? demoEnsemble(m) : await loadEnsemble(place);
+    const raw = demo ? demoEnsemble(m) : await unwrap(pending);
     if (seq !== loadSeq) return;
     const ens = shapeEnsemble(raw, m.time);
     let hit = 0;
@@ -1511,7 +1581,7 @@ function attachProb(m, data) {
   m.hasProb = hit >= m.hours.length * 0.5;
 }
 
-async function loadModelsInto(place, seq, fromISO, demo) {
+async function loadModelsInto(place, seq, fromISO, demo, pending, pendingEns) {
   const fail = (msg) => {
     if (seq !== loadSeq) return;
     state.models = null;
@@ -1521,11 +1591,11 @@ async function loadModelsInto(place, seq, fromISO, demo) {
     el.textContent = msg;
   };
   try {
-    const raw = demo ? demoModels(place, fromISO) : await loadModels(place);
+    const raw = demo ? demoModels(place, fromISO) : await unwrap(pending);
     if (seq !== loadSeq) return;
     state.models = shapeModels(raw, fromISO);
     attachProb(state.models, state.data);
-    await upgradeEnsemble(place, seq, state.models, demo);
+    await upgradeEnsemble(seq, state.models, demo, pendingEns);
     if (seq !== loadSeq) return;
     renderModels();
   } catch (e) {
@@ -1676,25 +1746,6 @@ function demoData(place) {
   };
 }
 
-/* Open-Meteo beregner selv EEA's del-indeks pr. stof. Kan de hentes, foretrækkes
-   de frem for vores egen tabel — de følger EEA, hvis grænserne revideres. */
-async function upgradeAirIdx(place, seq, air) {
-  try {
-    const js = await loadAirIdx(place);
-    if (seq !== loadSeq) return;
-    const H = js.hourly;
-    let i = H.time.indexOf(air.t);
-    if (i < 0) i = H.time.findIndex((t) => t >= air.t);
-    if (i < 0) return;
-    AQ_SUB.forEach((x) => {
-      const col = H[x.api];
-      const v = Array.isArray(col) ? col[i] : null;
-      if (typeof v === "number" && isFinite(v)) air.idx[x.key] = v;
-    });
-    air.official = true;
-  } catch { /* beholder vurderingen fra vores egen tabel */ }
-}
-
 /* Syntetiske luft- og pollental til demo-visningen (sensommer i Danmark). */
 function demoAir(fromISO) {
   const start = new Date(fromISO.replace(" ", "T"));
@@ -1795,5 +1846,15 @@ window.addEventListener("resize", () => {
     if (saved && typeof saved.lat === "number") place = saved;
   } catch { /* ignorer */ }
   load(place);
-  setInterval(() => { if (!document.hidden) load(state.place); }, 15 * 60 * 1000);
+  /* Samme vagt som nedenfor, så et interval-tik ikke henter alt igen et minut
+     efter, at fanen selv har udløst en opdatering. */
+  setInterval(() => {
+    if (!document.hidden && Date.now() - lastLoad > 14 * 60 * 1000) load(state.place);
+  }, 60 * 1000);
+  /* Intervallet står stille, mens fanen er skjult. Uden det her ville tallene
+     være op til et kvarter gamle, når man kommer tilbage til en fane, der har
+     ligget i baggrunden i timevis. */
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.place && Date.now() - lastLoad > 5 * 60 * 1000) load(state.place);
+  });
 })();

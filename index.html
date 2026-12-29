@@ -8,6 +8,11 @@
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0d1420">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%E2%9B%85%3C/text%3E%3C/svg%3E">
+<!-- Siden taler med tre værtsnavne, og alle tre kald sendes på én gang, så snart
+     app.js kører. Opslag og TLS-håndtryk kan nå at ligge færdigt forinden. -->
+<link rel="preconnect" href="https://api.open-meteo.com" crossorigin>
+<link rel="preconnect" href="https://air-quality-api.open-meteo.com" crossorigin>
+<link rel="preconnect" href="https://ensemble-api.open-meteo.com" crossorigin>
 <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>

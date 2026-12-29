@@ -256,7 +256,6 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 22px 20px 60px; }
 .window-pill b { color: var(--text); }
 
 /* ---------- Chart ---------- */
-.chart-card { padding: 16px 0 6px; }
 /* --- Time for time: oversigt + lodret liste --- */
 .chart-card { padding: 16px 18px 12px; }
 
@@ -396,23 +395,8 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 22px 20px 60px; }
   .pp-text { font-size: 11.5px; }
   .hr-wind { gap: 3px; font-size: 12px; }
   .hr-wind small { display: none; }
-  .pp-text { font-size: 11.5px; }
 }
-.hour {
-  width: 62px; flex: none; text-align: center; padding: 8px 2px; border-radius: 10px;
-  display: grid; gap: 3px; justify-items: center;
-  border: 0; background: none; cursor: pointer; font: inherit; color: inherit;
-}
-.hour.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
-.hour .wind { display: inline-flex; align-items: center; gap: 3px; }
 .warrow { width: 12px; height: 12px; color: var(--text-3); flex: none; }
-.hour.sel .warrow, .hour:hover .warrow { color: var(--accent); }
-.hour:hover { background: var(--surface-2); }
-.hour.now { background: var(--accent-soft); }
-.hour .h { font-size: 12px; color: var(--text-2); }
-.hour svg { width: 22px; height: 22px; }
-.hour .w { font-size: 11.5px; color: var(--text-2); }
-.hour .p { font-size: 11.5px; color: var(--rain); min-height: 1.2em; }
 
 /* ---------- Hour detail ---------- */
 .hour-detail {
@@ -455,6 +439,16 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 22px 20px 60px; }
 .aq-tile .v { display: block; }
 .aq-tile .aq-band { display: block; margin-top: 3px; }
 .aq-band { font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* Hovedindekset er afsnittets konklusion og skal veje tungere end de fire
+   enkeltstoffer. Kun vægt og farve — ingen ændring af gitteret, så feltet ikke
+   kan skubbe rækken bredere end skærmen på en telefon. */
+.air-top .aq-hero {
+  border-left-width: 5px;
+  background: color-mix(in srgb, var(--text-3) 6%, var(--surface-2));
+}
+/* .air-top foran, fordi .stat .v står senere i filen med samme specificitet. */
+.air-top .aq-hero .v { font-size: 30px; }
+.air-top .aq-hero .aq-band { font-size: 14px; }
 .air-top .aq-t1 { border-left-color: var(--aq1); }
 .aq-t1 .aq-band { color: var(--aq1); }
 .air-top .aq-t2 { border-left-color: var(--aq2); }
@@ -541,6 +535,11 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 22px 20px 60px; }
 .rkey i { width: 14px; height: 10px; border-radius: 3px; display: inline-block; }
 .rkey-txt { color: var(--text-3); }
 
+/* Grid-felter har min-width: auto og kan derfor ikke krympe under indholdets
+   egen mindstebredde. Uden de her nuller skubbede tabellens min-width: 460px
+   hele kortet — og dermed siden — bredere end skærmen, i stedet for at scrolle
+   inde i sin egen boks. */
+#models-body, .mtable-details, .mtable-scroll { min-width: 0; }
 .mtable-details summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
 .mtable-details summary:hover { color: var(--accent); }
 .mtable-scroll { overflow-x: auto; margin-top: 10px; }
