@@ -122,6 +122,8 @@ og kan ikke krympe under indholdets mindstebredde — uden `min-width: 0` på k�
 Alle trin er målt fra 320 til 1440 px med hvert afsnit foldet ud og tabellen åbnet, så siden aldrig kan
 scrolles vandret.
 
+**Tema og farvetokens** — paletten står ét sted. Hvert farve-token er en `light-dark(lys, mørk)`, og hvilken af de to der vælges, afgøres af `color-scheme`: `light dark` på `:root` følger systemet, og `[data-theme="light"]`/`[data-theme="dark"]` låser valget. Tre linjer er hele temaskiftet. Før stod hver farve to gange — én gang under `@media (prefers-color-scheme: dark)` og én gang under `[data-theme="dark"]` — og de to kunne komme ud af trit. Det skete: `--s1..--s4` manglede i `@media`-blokken, så systemets mørke tilstand fik de lyse seriefarver, der er for mættede på en mørk flade. Den fejl kan ikke opstå i én erklæring. Undtagelsen er `--shadow`, som ikke er en farve og derfor ikke kan rummes i `light-dark()`; mørk tilstand ændrer desuden dens geometri, fordi en skygge på mørk bund skal spredes mere for at kunne ses, så den står stadig to steder. `light-dark()` kræver Chrome 123, Safari 17.5 eller Firefox 120 — alle fra 2024. På en ældre motor falder farverne tilbage til deres startværdier: layout, tekst og ikoner holder, men farvekodningen forsvinder, og siden bliver sort på hvidt.
+
 Tallene er vejledende — en prognose er en prognose, og din terrasse kender du bedre end modellen.
 
 ## Filer
