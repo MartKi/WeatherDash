@@ -1,23 +1,41 @@
 /* ---------- Tokens ---------- */
+/* Paletten står ét sted. light-dark() vælger efter det color-scheme, der sættes
+   lige nedenfor: første værdi er den lyse, anden den mørke. Før stod hver farve
+   to gange — én gang under @media (prefers-color-scheme: dark) og én gang under
+   [data-theme="dark"] — og de to kunne komme ud af trit. Det skete: --s1..--s4
+   manglede i @media-blokken, så systemets mørke tilstand fik de lyse
+   seriefarver, som er for mættede på en mørk flade. Den fejl kan ikke opstå her.
+   Kræver light-dark(): Chrome 123, Safari 17.5, Firefox 120 — alle fra 2024. */
 :root {
-  --bg: #f3f5f9;
-  --bg-2: #e8ecf4;
-  --surface: #ffffff;
-  --surface-2: #f7f9fc;
-  --line: #dde3ee;
-  --line-soft: #e9edf5;
-  --text: #16202f;
-  --text-2: #55688a;
-  --text-3: #8494b3;
-  --accent: #2f6df0;
-  --accent-soft: #e6eeff;
-  --warm: #f0932b;
-  --cold: #3aa0e0;
-  --rain: #4f8ff7;
-  --good: #1f9d63;
-  --ok: #d19a12;
-  --bad: #d4503c;
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  /* De tre linjer er hele temaskiftet. "auto" er fraværet af data-theme og
+     følger systemet; de to andre låser valget. */
+  color-scheme: light dark;
+
+  --bg: light-dark(#f3f5f9, #0b1119);
+  --bg-2: light-dark(#e8ecf4, #0e1622);
+  --surface: light-dark(#ffffff, #131c29);
+  --surface-2: light-dark(#f7f9fc, #18222f);
+  --line: light-dark(#dde3ee, #253143);
+  --line-soft: light-dark(#e9edf5, #1d2735);
+  --text: light-dark(#16202f, #eaf0fa);
+  --text-2: light-dark(#55688a, #9fb0ca);
+  --text-3: light-dark(#8494b3, #71829e);
+  --accent: light-dark(#2f6df0, #6ea0ff);
+  --accent-soft: light-dark(#e6eeff, #1a2740);
+  --warm: light-dark(#f0932b, #ffa94d);
+  --cold: light-dark(#3aa0e0, #63b8f5);
+  --rain: light-dark(#4f8ff7, #6ea0ff);
+  --good: light-dark(#1f9d63, #45c98a);
+  --ok: light-dark(#d19a12, #f2c14e);
+  --bad: light-dark(#d4503c, #ff7a68);
+
+  /* De fire modellers seriefarver. Dæmpet på mørk bund, hvor fuld mætning
+     stikker i øjnene. */
+  --s1: light-dark(#2a78d6, #3987e5);
+  --s2: light-dark(#eb6834, #d95926);
+  --s3: light-dark(#1baf7a, #199e70);
+  --s4: light-dark(#eda100, #c98500);
+
   /* Temperaturrampe med rigtige farvetrin frem for én blanding mod grå: en ren
      to-polet skala bliver mudret i midten, hvor de fleste danske timer ligger. */
   /* Ni trin, ét pr. oplevelse: frost, koldt, friskt, mildt, behageligt, lunt,
@@ -25,59 +43,46 @@
      derfra går rampen gennem dæmpet blågrøn og grågrøn, så 12-16° har sin egen
      graduering uden at se kold ud. Lysheden er valgt, så hvert trin klarer
      3:1 mod fladen bagved. */
-  --tc1: #2f5ad6; --tc2: #2e86e0; --tc3: #22a5e0; --tc4: #12b5ae; --tc5: #2fbe78;
-  --tc6: #a2c92f; --tc7: #f2c024; --tc8: #f58a1f; --tc9: #ea4436;
+  --tc1: light-dark(#2f5ad6, #4a77f0);
+  --tc2: light-dark(#2e86e0, #4b9bf0);
+  --tc3: light-dark(#22a5e0, #3cb6ee);
+  --tc4: light-dark(#12b5ae, #2fcac2);
+  --tc5: light-dark(#2fbe78, #48d68c);
+  --tc6: light-dark(#a2c92f, #b6dd45);
+  --tc7: light-dark(#f2c024, #ffd34d);
+  --tc8: light-dark(#f58a1f, #ff9f3d);
+  --tc9: light-dark(#ea4436, #ff6a55);
+
   /* Kurven får en mørk kant under sig, så farverne kan være friske og klare og
      stadig have kontrast nok til fladen. Dæmpede farver var det andet svar på
-     det krav — og de så ud som camouflage. */
-  --case: #22344a;
-  --shadow: 0 1px 2px rgba(16,28,50,.06), 0 8px 24px -12px rgba(16,28,50,.18);
+     det krav — og de så ud som camouflage. På mørk bund bærer farverne selv
+     kontrasten, og kanten slukkes. */
+  --case: light-dark(#22344a, transparent);
+
+  /* Luftkvalitetens seks trin på EEA-skalaen. */
+  --aq1: light-dark(#1f9d63, #45c98a);
+  --aq2: light-dark(#6f9c1f, #9ecf5a);
+  --aq3: light-dark(#c8930f, #f2c14e);
+  --aq4: light-dark(#d9691f, #ffa055);
+  --aq5: light-dark(#d4503c, #ff7a68);
+  --aq6: light-dark(#9b3f7e, #dc8ec4);
+
   --radius: 16px;
   --maxw: 1180px;
+
+  /* Skyggen er det ene token, light-dark() ikke kan rumme: den er ikke en farve,
+     og mørk tilstand ændrer ikke kun farven, men også geometrien — en skygge på
+     mørk bund skal spredes mere for overhovedet at kunne ses. Derfor står den
+     stadig to steder. Ændrer du den lyse, så husk den mørke nedenfor. */
+  --shadow: 0 1px 2px rgba(16,28,50,.06), 0 8px 24px -12px rgba(16,28,50,.18);
 }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0b1119;
-    --bg-2: #0e1622;
-    --surface: #131c29;
-    --surface-2: #18222f;
-    --line: #253143;
-    --line-soft: #1d2735;
-    --text: #eaf0fa;
-    --text-2: #9fb0ca;
-    --text-3: #71829e;
-    --accent: #6ea0ff;
-    --accent-soft: #1a2740;
-    --warm: #ffa94d;
-    --cold: #63b8f5;
-    --rain: #6ea0ff;
-    --good: #45c98a;
-    --ok: #f2c14e;
-    --bad: #ff7a68;
-    /* Serie- og temperaturfarverne skal også have deres mørke variant her, ikke
-       kun under [data-theme="dark"] — ellers får systemets mørke tilstand de
-       lyse toner, som er for mættede på en mørk flade. */
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-    --tc1: #4a77f0; --tc2: #4b9bf0; --tc3: #3cb6ee; --tc4: #2fcac2; --tc5: #48d68c;
-    --tc6: #b6dd45; --tc7: #ffd34d; --tc8: #ff9f3d; --tc9: #ff6a55;
-    /* På mørk bund bærer farverne selv kontrasten; ingen kant nødvendig. */
-    --case: transparent;
-    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 16px 40px -24px rgba(0,0,0,.8);
-  }
+  :root:not([data-theme="light"]) { --shadow: 0 1px 2px rgba(0,0,0,.3), 0 16px 40px -24px rgba(0,0,0,.8); }
 }
-:root[data-theme="dark"] {
-  --bg: #0b1119; --bg-2: #0e1622; --surface: #131c29; --surface-2: #18222f;
-  --line: #253143; --line-soft: #1d2735;
-  --text: #eaf0fa; --text-2: #9fb0ca; --text-3: #71829e;
-  --accent: #6ea0ff; --accent-soft: #1a2740;
-  --warm: #ffa94d; --cold: #63b8f5; --rain: #6ea0ff;
-  --good: #45c98a; --ok: #f2c14e; --bad: #ff7a68;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-  --tc1: #4a77f0; --tc2: #4b9bf0; --tc3: #3cb6ee; --tc4: #2fcac2; --tc5: #48d68c;
-  --tc6: #b6dd45; --tc7: #ffd34d; --tc8: #ff9f3d; --tc9: #ff6a55;
-  --case: transparent;
-  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 16px 40px -24px rgba(0,0,0,.8);
-}
+:root[data-theme="dark"] { --shadow: 0 1px 2px rgba(0,0,0,.3), 0 16px 40px -24px rgba(0,0,0,.8); }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -310,21 +315,15 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 22px 20px 60px; }
 .hr-temp {
   font-size: 14px; font-weight: 650; text-align: center;
   padding: 3px 0; border-radius: 7px;
-  /* --tc og --ta sættes pr. time i JS fra den forankrede temperaturskala. */
-  background: color-mix(in srgb, var(--tc, var(--text-3)) var(--ta, 12%), transparent);
-}
-/* På mørk bund bliver en flade af gul eller orange brunlig, uanset styrke. Der
-   bærer tallet selv farven på en næsten neutral flade — renere og med mere
-   kontrast (mindst 5,4:1 på alle trin). */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .hr-temp {
-    background: color-mix(in srgb, var(--tc, var(--text-3)) 16%, transparent);
-    color: color-mix(in oklab, var(--tc, var(--text)) 65%, white);
-  }
-}
-:root[data-theme="dark"] .hr-temp {
-  background: color-mix(in srgb, var(--tc, var(--text-3)) 16%, transparent);
-  color: color-mix(in oklab, var(--tc, var(--text)) 65%, white);
+  /* --tc og --ta sættes pr. time i JS fra den forankrede temperaturskala.
+     På mørk bund bliver en flade af gul eller orange brunlig, uanset styrke.
+     Der bærer tallet selv farven på en næsten neutral flade — renere og med
+     mere kontrast (mindst 5,4:1 på alle trin). color-mix() giver en farve, så
+     light-dark() kan vælge mellem to af dem. */
+  background: light-dark(
+    color-mix(in srgb, var(--tc, var(--text-3)) var(--ta, 12%), transparent),
+    color-mix(in srgb, var(--tc, var(--text-3)) 16%, transparent));
+  color: light-dark(var(--text), color-mix(in oklab, var(--tc, var(--text)) 65%, white));
 }
 .hr-feels { font-size: 12.5px; color: var(--text-3); text-align: center; }
 .hr-desc {
@@ -417,18 +416,6 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 22px 20px 60px; }
 .hd-grid dd.sub small { color: var(--text-2); font-size: 12px; }
 
 /* ---------- Air quality & pollen ---------- */
-:root {
-  --aq1: #1f9d63; --aq2: #6f9c1f; --aq3: #c8930f; --aq4: #d9691f; --aq5: #d4503c; --aq6: #9b3f7e;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --aq1: #45c98a; --aq2: #9ecf5a; --aq3: #f2c14e; --aq4: #ffa055; --aq5: #ff7a68; --aq6: #dc8ec4;
-  }
-}
-:root[data-theme="dark"] {
-  --aq1: #45c98a; --aq2: #9ecf5a; --aq3: #f2c14e; --aq4: #ffa055; --aq5: #ff7a68; --aq6: #dc8ec4;
-}
-
 .air-card { padding: 18px; display: grid; gap: 18px; }
 .air-status { margin: 0; color: var(--text-2); font-size: 13.5px; }
 #air-body { display: grid; gap: 18px; }
